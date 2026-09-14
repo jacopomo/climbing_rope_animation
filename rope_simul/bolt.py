@@ -9,6 +9,9 @@ class Bolt:
         self.dist = distance
 
     def pos(self):
+        '''
+        Returns (x,y) coordinate in meters of bolt position
+        '''
         # return (x,y) in meters
         return np.array(self.wall.point_on(self.dist))
 
@@ -18,7 +21,7 @@ class Bolt:
 
     @staticmethod
     def generate(wall, margin=3.0):
-        """Generate N Bolt objects distributed along the visible portion of the wall.
+        """Generate 2 Bolt objects distributed along the visible portion of the wall.
 
         Parameters default to values from rope_simul.config when omitted.
         Returns list of Bolt instances.

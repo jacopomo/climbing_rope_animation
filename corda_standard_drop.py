@@ -46,9 +46,9 @@ def StartStop():
   for ee in [ExitButton]+VarEntry:
     ee['state']=DISABLED if RunMotion else NORMAL
 
-# Read Entries      
+# Read Entries
 def ReadData(key):
-  global dt,eta,inputs,L,Lab,k,m,scale,state,t,tau,VarEntry
+  global dt,delta,inputs,L,Lab,k1,k3,m,scale,state,t,tau,VarEntry
   try:
     inputs[key]=float(VarEntry[key].get())
   except ValueError:
@@ -56,7 +56,7 @@ def ReadData(key):
   VarEntry[key].delete(0,END)
   VarEntry[key].insert(0,f'{inputs[key]:.3f}')
   state=inputs[:4]
-  L,k,m,eta,scale,dt,tau=inputs[4:]
+  L,k1,k3,m,delta,scale,dt,tau=inputs[4:]
   tau=int(tau)
   t=[0.0,dt]
   canvas.coords(circle,meter2pix([-L,L,L,-L]))
@@ -134,29 +134,44 @@ def dfdt(state,t):
     vel = np.array(state[2:])
     r = norm(pos)
     stretch = r - L
-    
+
     # Radial velocity component
     r_dot = np.dot(pos, vel) / r if r > 1e-6 else 0.0
-    
+
     # Spring forces (only when stretched)
     if stretch > 0:
         force = -k1*stretch - k3*stretch**3
         force_vec = force * pos / r
-        
+
         # Velocity damping (only when stretching)
         damping_force = -2*m*delta*r_dot * Phi(r_dot)
         damping_vec = damping_force * pos / r
-        
+
         fx = force_vec[0] + damping_vec[0]
         fy = force_vec[1] + damping_vec[1] - m*g
     else:
         fx = 0
         fy = -m*g
-    
+
     ax = fx / m
     ay = fy / m
-    
+
     return [state[2], state[3], ax, ay]
+
+# Total mechanical energy of the system: KE + gravitational PE + elastic PE
+def total_energy(s):
+    global g,k1,k3,m,L
+    x,y,vx,vy = s
+    r = np.hypot(x,y)
+    stretch = r - L
+    KE = 0.5*m*(vx**2+vy**2)
+    PEgrav = m*g*y
+    # Elastic PE is the integral of the restoring force -(k1*s + k3*s^3) ds
+    # from 0 to stretch, i.e. 0.5*k1*stretch^2 + 0.25*k3*stretch^4
+    PEelastic = 0.0
+    if stretch > 0:
+        PEelastic = 0.5*k1*stretch**2 + 0.25*k3*stretch**4
+    return KE + PEgrav + PEelastic
 
 # Create Root window
 root=Tk()
@@ -215,11 +230,20 @@ fig = Figure(figsize=(5, 4), dpi=100)
 ax = fig.add_subplot(111)
 ax.set_title("Quantities Over Iterations")
 ax.set_xlabel("Iterations")
-ax.set_ylabel("1e3 * Velocity [m/s]")
+ax.set_ylabel("1e3 * Velocity [m/s]  /  -1e4 * (y+L) [m]")
 ax.grid(True)
 
-line1, = ax.plot([], [], color="crimson", lw=2)
-line2, = ax.plot([], [], color="blue", lw=2)
+line1, = ax.plot([], [], color="crimson", lw=2, label="Velocity (x1e3)")
+line2, = ax.plot([], [], color="blue", lw=2, label="Position (x1e4)")
+
+# Second y-axis, shares x-axis, dedicated to total energy (Joules)
+ax2 = ax.twinx()
+ax2.set_ylabel("Total Energy [J]")
+line3, = ax2.plot([], [], color="green", lw=2, label="Total Energy")
+
+# Combined legend for both axes
+lines_all = [line1, line2, line3]
+ax.legend(lines_all, [l.get_label() for l in lines_all], loc="upper right", fontsize=8)
 
 # Embed the plot into Tkinter
 plot_canvas = FigureCanvasTkAgg(fig, master=graph_frame)
@@ -245,6 +269,7 @@ tt0=time.time()
 iter_data=[]
 velocity_data = []
 position_data = []
+energy_data = []
 
 # Main animation loop
 def animate():
@@ -262,26 +287,34 @@ def animate():
       Lab[ITER]['text']=f'{nIter:d}'
     velocity_y = -1e3*state[3]
     position_y = -1e4*(state[1] +L )
+    energy = total_energy(state)
     iter_data.append(nIter)
     velocity_data.append(velocity_y)
     position_data.append(position_y)
+    energy_data.append(energy)
 
     if len(iter_data) > 500:
         iter_data.pop(0)
         velocity_data.pop(0)
         position_data.pop(0)
+        energy_data.pop(0)
     # Push new data to the plot line
     line1.set_data(iter_data, velocity_data)
     line2.set_data(iter_data, position_data)
+    line3.set_data(iter_data, energy_data)
 
     # Dynamically adjust graph limits to fit the data smoothly
     datas = np.concatenate((velocity_data, position_data))
     ax.set_xlim(min(iter_data), max(iter_data)+1)
     min_lim = 0.0 if min(datas)>0 else 1.1*min(datas)
     max_lim = 0.0 if max(datas)<0 else 1.1*max(datas)
-
     ax.set_ylim(min_lim, max_lim)
-    
+
+    # Energy axis autoscales independently (Joules, very different magnitude)
+    emin, emax = min(energy_data), max(energy_data)
+    epad = 0.05*(emax-emin) if emax>emin else max(1.0,0.05*abs(emax))
+    ax2.set_ylim(emin-epad, emax+epad)
+
     # Redraw the canvas efficiently
     plot_canvas.draw_idle()
   # Cycle Duration
