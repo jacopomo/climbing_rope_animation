@@ -259,30 +259,69 @@ class Simulation:
 
         return [vel_b[0], vel_b[1], ax_b, ay_b, vel_c[0], vel_c[1], ax_c, ay_c]
 
-    def step(self):
-        self.n_iter += 1
-        # integrate both belayer and climber states together
-        combined = self.belayer.state + self.climber.state
-        solution = odeint(self._dfdt, combined, self.t)
-        new = solution[1].tolist()
-        self.belayer.state = new[0:4]
-        self.climber.state = new[4:8]
-        # handle collisions
-        self.climber.collision(self.wall)
-        self.belayer.collision(self.wall)
-        if self.n_iter % 20 == 0:
-            self.iter_label.config(text=f'{self.n_iter:d}')
-        
-        # Calculate and print total energy
+    def _rk4_step(self, state, dt):
+        s = np.array(state)
+        k1 = np.array(self._dfdt(s.tolist(), 0.0))
+        k2 = np.array(self._dfdt((s + dt/2 * k1).tolist(), 0.0))
+        k3 = np.array(self._dfdt((s + dt/2 * k2).tolist(), 0.0))
+        k4 = np.array(self._dfdt((s + dt * k3).tolist(), 0.0))
+        return (s + dt/6 * (k1 + 2*k2 + 2*k3 + k4)).tolist()
+
+    def _total_energy(self):
         m_b = self.belayer.mass
         m_c = self.climber.mass
         energy_b = 0.5 * m_b * np.linalg.norm(self.belayer.state[2:4])**2 + (m_b * config.g * self.belayer.state[1])
         energy_c = 0.5 * m_c * np.linalg.norm(self.climber.state[2:4])**2 + (m_c * config.g * self.climber.state[1])
         energy_r = self.rope.elastic_energy()
-        total_energy = energy_b + energy_c + energy_r
+        return energy_b + energy_c + energy_r
+
+
+    def step(self):
+        self.n_iter += 1
+
+        e0 = self._total_energy()
+
+        # store pre-integration positions for collision backtracking
+        prev_belayer_pos = list(self.belayer.state[:2])
+        prev_climber_pos = list(self.climber.state[:2])
+
+        # integrate
+        combined = self.belayer.state + self.climber.state
+        new = self._rk4_step(combined, config.dt)  # or odeint, whichever you're using
+        self.belayer.state = new[0:4]
+        self.climber.state = new[4:8]
+
+        e1 = self._total_energy()
+
+        # collisions
+        self.climber.collision(self.wall, prev_climber_pos)
+        e2a = self._total_energy()
+        self.belayer.collision(self.wall, prev_belayer_pos)
+        e2b = self._total_energy()
+
+        # ---- diagnostics ----
+        d_integrate = e1 - e0
+        d_climber_coll = e2a - e1
+        d_belayer_coll = e2b - e2a
+        d_total = e2b - e0
+
+        THRESH = 1.0  # tune based on your typical step-to-step noise floor
+        if abs(d_total) > THRESH:
+            flags = []
+            if abs(d_integrate) > THRESH:
+                flags.append(f"integration Δ={d_integrate:+.3f}")
+            if abs(d_climber_coll) > THRESH:
+                flags.append(f"climber collision Δ={d_climber_coll:+.3f}")
+            if abs(d_belayer_coll) > THRESH:
+                flags.append(f"belayer collision Δ={d_belayer_coll:+.3f}")
+            if not flags:
+                flags.append("no single stage individually large -> accumulated drift")
+            print(f"[iter {self.n_iter}] total ΔE={d_total:+.3f} | " + "; ".join(flags))
+
         if self.n_iter % 20 == 0:
-            print(f"Iteration {self.n_iter}: Total energy = {total_energy:.6f}")
-        
+            self.iter_label.config(text=f'{self.n_iter:d}')
+            print(f"Iteration {self.n_iter}: Total energy = {e2b:.6f}")
+
         self.update_graphics()
 
     def _rope_points(self):

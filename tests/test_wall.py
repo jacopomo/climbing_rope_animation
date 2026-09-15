@@ -1,7 +1,26 @@
 import numpy as np
 from rope_simul.wall import Wall
 from unittest.mock import Mock
+from rope_simul.config import scale, cw, ch
 
+
+def test_length():
+    vert, horiz, diag = Wall(inclination=0), Wall(inclination=90), Wall(inclination=np.degrees(np.arctan(cw/ch)))
+
+    expected = ch/scale
+    assert np.isclose(vert.length, expected, atol=1e-7), (
+        f"Vertical length failed! Got {vert.length}, expected {expected}"
+    )
+
+    expected = cw/scale
+    assert np.isclose(horiz.length, expected, atol=1e-7), (
+        f"Horizontal length failed! Got {horiz.length}, expected {expected}"
+    )
+
+    expected = np.sqrt(cw**2+ch**2)/scale
+    assert np.isclose(diag.length, expected, atol=1e-7), (
+        f"Diagonal length failed! Got {diag.length}, expected {expected}"
+    )
 
 def test_point_on():
     # Three differently inclined walls, test point_on
@@ -73,15 +92,19 @@ def test_normal_vector():
     )
 
 def test_distance():
-    # Vertical wall at origin (inclination = 0, normal vector = [1, 0])
-    # A point at pos = [3.0, 4.0] is at distance 3.0 from the wall line
-    wall = Wall(inclination=0)
-    pos = [3.0, 4.0]
-    dist = wall.distance(pos)
-    expected = 3.0
+    vert, horiz = Wall(inclination=0), Wall(inclination=90)
+    pos = [3.0, ch/(8*scale)]
 
+    dist = vert.distance(pos)
+    expected = 3.0
     assert np.all(np.isclose(dist, expected, atol=1e-7)), (
-        f"Distance test failed! Got {dist}, expected {expected}"
+        f"Vertical distance test failed! Got {dist}, expected {expected}"
+    )
+
+    dist = horiz.distance(pos)
+    expected = 3*ch/(8*scale)
+    assert np.all(np.isclose(dist, expected, atol=1e-7)), (
+        f"Horizontal distance test failed! Got {dist}, expected {expected}"
     )
 
 def test_draw_calls_canvas_methods():

@@ -1,5 +1,3 @@
-# from .utils import SOMETHING
-# from .conig import SOMETHING ELSE
 import numpy as np
 from numpy.linalg import norm
 

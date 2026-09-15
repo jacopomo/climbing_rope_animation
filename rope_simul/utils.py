@@ -27,7 +27,6 @@ def meter2pix(pos):
         CanvPos.append(Ox + scale * xy if i % 2 == 0 else ch - scale * xy)
     return CanvPos
 
-
 def circ(pos, rad):
     cx, cy = meter2pix(pos)
     return [cx + rad, cy + rad, cx - rad, cy - rad]

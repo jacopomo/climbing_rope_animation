@@ -4,8 +4,18 @@ from . import utils
 
 class Wall:
     def __init__(self, inclination):
+        '''
+        Parameter: inclination in degrees relative to the vertical
+        '''
         self.inclination = inclination
-        self.origin = (0, config.Oy/config.scale)
+
+        origin_y = config.Oy/config.scale
+        self.origin = (0, origin_y) # m 
+
+        if np.isclose(np.cos(np.radians(self.inclination)), 0, atol=1e-7):
+            self.length = config.cw / config.scale
+        else:
+            self.length = 2 * origin_y / np.cos(np.radians(self.inclination))
 
     def point_on(self, distance):
         '''
@@ -27,24 +37,26 @@ class Wall:
 
     def distance(self, pos):
         '''
-        Distance from a point to the nearest point on the wall
+        Distance from a point to the nearest point on the line.
+        Positive values indicate points on the normal vector side.
         '''
-        return np.dot(np.array(pos), self.normal_vector())
+        # Shift position relative to the wall's origin before projecting onto normal
+        rel_pos = np.array(pos) - np.array(self.origin)
+        return np.dot(rel_pos, self.normal_vector())
   
     def draw(self, canvas):
         '''
         Draws the wall on the canvas
         '''
-        # Calculation in meters, origin is center of wall:
-        cw, ch, scale = config.cw, config.ch, config.scale
-        d = np.sqrt((cw/scale)**2 + (ch/scale)**2)
-        # Relative distance + origin gives point in meters to convert to to pixels
+        # Diagonal of the frame in meters
+        d = config.diag/config.scale
+        # Point in meters to convert to to pixels (for sure outside of the frame)
         x1, y1 = utils.meter2pix(self.point_on(-d))
         x2, y2 = utils.meter2pix(self.point_on(d))
         
         normal = self.normal_vector()
-        dx = -normal[0] * d * scale
-        dy = normal[1] * d * scale
+        dx = -normal[0] * config.diag
+        dy = normal[1] * config.diag
         x3, y3 = x2 + dx, y2 + dy
         x4, y4 = x1 + dx, y1 + dy
         canvas.create_polygon(x1, y1, x2, y2, x3, y3, x4, y4,

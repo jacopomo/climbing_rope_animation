@@ -3,7 +3,7 @@ from rope_simul import Person, Bolt, Rope, Wall, Simulation
 import rope_simul.config as config
 
 rock = Wall(config.inclination)
-bolts = Bolt.generate(rock)
+bolts = [Bolt(rock, -0.25*rock.length), Bolt(rock, 0.25*rock.length)]
 bottom_bolt, top_bolt = bolts[0], bolts[-1]
 
 rad, mass = config.rad, config.m
