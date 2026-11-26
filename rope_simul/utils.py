@@ -1,4 +1,5 @@
 from . import config
+import numpy as np
 
 def meter2pix(pos):
     '''
@@ -13,11 +14,6 @@ def meter2pix(pos):
         pos (list or tuple): A 1D sequence of coordinates in meters.
             Even indices (0, 2, ...) are x-values, odd indices (1, 3, ...) are y-values.
 
-    Globals/Config Used:
-        config.Ox (float/int): X-axis origin offset in pixels.
-        config.ch (float/int): Canvas height in pixels.
-        config.scale (float/int): Scale factor (pixels per meter).
-
     Returns:
         list: Converted pixel coordinates in the same sequence order as input.
     '''
@@ -30,3 +26,9 @@ def meter2pix(pos):
 def circ(pos, rad):
     cx, cy = meter2pix(pos)
     return [cx + rad, cy + rad, cx - rad, cy - rad]
+
+def wrap_angle(u_in, u_out):
+    """Deflection (wrap) angle of the rope at a bolt.
+    u_in / u_out are unit vectors of the rope's travel direction before / after
+    the bolt. 0 = rope straight through, pi = rope fully reversed."""
+    return np.arccos(np.clip(np.dot(u_in, u_out), -1.0, 1.0))

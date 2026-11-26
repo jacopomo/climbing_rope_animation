@@ -7,11 +7,12 @@ class Wall:
         '''
         Parameter: inclination in degrees relative to the vertical
         '''
-        self.inclination = inclination
+        self.inclination = inclination # deg
 
         origin_y = config.Oy/config.scale
         self.origin = (0, origin_y) # m 
 
+        # Length of the wall (check horizontak first)
         if np.isclose(np.cos(np.radians(self.inclination)), 0, atol=1e-7):
             self.length = config.cw / config.scale
         else:
@@ -28,17 +29,24 @@ class Wall:
         return dx + self.origin[0], dy + self.origin[1]
   
     def direction(self):
+        '''
+        Returns the vector direction pointing along the wall towards "up"
+        '''
         theta = np.radians(self.inclination)
         return np.array([np.sin(theta), np.cos(theta)])
   
     def normal_vector(self):
+        '''
+        Returns the normal vector from the wall towards "right"
+        '''
         theta = np.radians(self.inclination)
         return np.array([np.cos(theta), -np.sin(theta)])
 
     def distance(self, pos):
         '''
-        Distance from a point to the nearest point on the line.
+        Distance from a point to the nearest point on the wall.
         Positive values indicate points on the normal vector side.
+        pos: a 2x1 list or array of (x,y) coordinates in m
         '''
         # Shift position relative to the wall's origin before projecting onto normal
         rel_pos = np.array(pos) - np.array(self.origin)

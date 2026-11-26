@@ -4,7 +4,7 @@ import numpy as np
 from scipy.integrate import odeint
 
 from . import config
-from .utils import meter2pix, circ
+from .utils import meter2pix, circ, wrap_angle
 
 
 class Simulation:
@@ -20,13 +20,12 @@ class Simulation:
         self.tt0 = time.time()
         self.t = [0.0, config.dt]
 
-        self.inputs = self.climber.state + [
+        self.inputs = self.climber.state + self.belayer.state + [
             self.rope.slack,
             self.rope.k1,
             self.rope.k3,
             self.climber.mass,
             config.delta,
-            config.scale,
             config.dt,
             config.tau,
         ]
@@ -59,16 +58,19 @@ class Simulation:
         self.exit_button.grid(row=1, column=0, sticky=W)
 
         self.var_labels = [
-            'x₀ (m)',
-            'y₀ (m)',
-            'vx₀ (m/s)',
-            'vy₀ (m/s)',
+            'x₀ climber (m)',
+            'y₀ climber (m)',
+            'vx₀ climber (m/s)',
+            'vy₀ climber (m/s)',
+            'x₀ belayer (m)',
+            'y₀ belayer (m)',
+            'vx₀ belayer (m/s)',
+            'vy₀ belayer (m/s)',
             'Length (m)',
             'k1 (N/m)',
             'k3 (N/m³)',
             'Mass (kg)',
-            'δ (Ns/m)',
-            'scale (px/m)',
+            'δ (1/s)',
             'Time step (s)',
             'τ (ms)',
         ]
@@ -98,27 +100,27 @@ class Simulation:
         self.wall.draw(self.canvas)
 
         # draw floor as horizontal line
-        floor_y_px = meter2pix([0.0, (config.Oy - config.ch + 0) / config.scale])[1]
-        self.canvas.create_line(0, floor_y_px, config.cw, floor_y_px, fill='black', width=4)
+        floor_y_px = meter2pix([0.0, 0.0])[1]
+        self.canvas.create_line(0, floor_y_px, config.cw, floor_y_px, fill='black', width=2)
 
         for bolt in self.rope.bolts:
             bolt.draw(self.canvas, meter2pix, bolt_rad)
 
-        band_coords = [coord for point in self._rope_points() for coord in meter2pix(point)]
-        self.band_id = self.canvas.create_line(band_coords, fill='green')
+        rope_coords = [coord for point in self._rope_points() for coord in meter2pix(point)]
+        self.rope_id = self.canvas.create_line(rope_coords, fill='green')
         self.belayer_id = self.canvas.create_oval(circ(self.belayer.state[:2], self.belayer.rad), fill=config.bColor)
         self.climber_id = self.canvas.create_oval(circ(self.climber.state[:2], self.climber.rad), fill=config.cColor)
 
     def start_stop(self):
         self.run_motion = not self.run_motion
         self.start_button.config(text='Stop' if self.run_motion else 'Start')
+        # Disable all other buttons when animation is running
         state = DISABLED if self.run_motion else NORMAL
         for widget in [self.exit_button, self.restart_button] + self.var_entries:
             widget['state'] = state
 
     def restart(self):
         self.run_motion = False
-        self.start_button.config(text='Start')
 
         self.inputs = self.initial_inputs.copy()
         for i, entry in enumerate(self.var_entries):
@@ -149,137 +151,132 @@ class Simulation:
 
     def _apply_inputs(self):
         self.climber.state = self.inputs[:4].copy()
-        self.rope.slack = self.inputs[4]
-        self.rope.k1 = self.inputs[5]
-        self.rope.k3 = self.inputs[6]
-        self.climber.mass = self.inputs[7]
-        config.delta = self.inputs[8]
-        config.scale = self.inputs[9]
-        config.dt = self.inputs[10]
-        config.tau = int(self.inputs[11])
+        self.belayer.state = self.inputs[4:8].copy()
+        self.rope.slack = self.inputs[8]
+        self.rope.k1 = self.inputs[9]
+        self.rope.k3 = self.inputs[10]
+        self.climber.mass = self.inputs[11]
+        config.delta = self.inputs[12]
+        config.dt = self.inputs[13]
+        config.tau = int(self.inputs[14])
         self.t = [0.0, config.dt]
-        self.rope.l0 = self.rope.l0
+        self.rope.l0 = self.rope.calculate_distance() + self.rope.slack
 
     def on_grab(self, event):
         if self.run_motion:
             return
-        bob_x, bob_y = meter2pix(self.climber.state[:2])
-        if np.hypot(event.x - bob_x, event.y - bob_y) < self.climber.rad:
+        self.climber.grabbed = False
+        self.belayer.grabbed = False
+        cx, cy = meter2pix(self.climber.state[:2])
+        bx, by = meter2pix(self.belayer.state[:2])
+        if np.hypot(event.x - cx, event.y - cy) < self.climber.rad:
             self.climber.grabbed = True
+        elif np.hypot(event.x - bx, event.y - by) < self.belayer.rad:
+            self.belayer.grabbed = True
 
     def on_drag(self, event):
-        if not self.climber.grabbed:
+        if self.climber.grabbed:
+            person = self.climber
+        elif self.belayer.grabbed:
+            person = self.belayer
+        else:
             return
-        x = (np.clip(event.x, self.climber.rad, config.cw - self.climber.rad) - config.Ox) / config.scale
-        y = (config.Oy - np.clip(event.y, self.climber.rad, config.ch - self.climber.rad)) / config.scale
-        self.climber.state[0:2] = [x, y]
+        x = (np.clip(event.x, person.rad, config.cw - person.rad) - config.Ox) / config.scale
+        y = (config.ch - np.clip(event.y, person.rad, config.ch - person.rad)) / config.scale
+        person.state[:2] = [x, y]
         self.update_graphics()
 
     def on_release(self, event):
-        if not self.climber.grabbed:
+        if self.climber.grabbed:
+            person = self.climber
+        elif self.belayer.grabbed:
+            person = self.belayer
+        else:
             return
-        self.climber.state[2:] = [0.0, 0.0]
-        self.climber.grabbed = False
+        person.state[2:] = [0.0, 0.0]
+        person.grabbed = False
         self.update_graphics()
 
     def _dfdt(self, state, t):
-        # state is [b_x, b_y, b_vx, b_vy, c_x, c_y, c_vx, c_vy]
-        # positions and velocities for belayer
+        # State is [b_x, b_y, b_vx, b_vy, c_x, c_y, c_vx, c_vy]
         pos_b = np.array(state[0:2])
         vel_b = np.array(state[2:4])
-        # positions and velocities for climber
         pos_c = np.array(state[4:6])
         vel_c = np.array(state[6:8])
 
-        # compute segment vectors for belayer->first_bolt and last_bolt->climber
-        first_pos = self.belayer.bolt.pos()
-        last_pos = self.climber.bolt.pos()
+        bolt1_pos = self.belayer.bolt.pos()
+        bolt2_pos = self.climber.bolt.pos()
+        # Distance between the bolts
+        d_bolts = np.linalg.norm(bolt2_pos - bolt1_pos)
+        
+        # Masses
+        m_b = self.belayer.mass
+        m_c = self.climber.mass
 
-        # Point from person to bolt
-        dir_b = first_pos - pos_b
-        dir_c = last_pos - pos_c
+        # Person - bolt vectors
+        dir_b = bolt1_pos - pos_b
+        dir_c = bolt2_pos - pos_c
+        # Person - bolt distance
         r_b = np.linalg.norm(dir_b)
         r_c = np.linalg.norm(dir_c)
+        # Person - bolt versors
+        ub = dir_b / r_b if r_b > 1e-6 else np.zeros(2)
+        uc = dir_c / r_c if r_c > 1e-6 else np.zeros(2)
 
-        # total stretch based on piecewise distances
-        s = self.rope.stretch()
+        # Versor that points from bottom to top bolt (wall direction)
+        u_middle = self.wall.direction()                    
 
-        # rope tension magnitude (positive)
-        Tmag = -self.rope.elastic_force() if s > 0.0 else 0.0
+        # Radial velocities (positive = person moving toward its bolt)
+        rdot_b = np.dot(ub, vel_b)
+        rdot_c = np.dot(uc, vel_c)
 
-        # radial velocities (projection of velocity onto segment direction)
-        rdot_b = np.dot(dir_b, vel_b) / r_b if r_b > 1e-6 else 0.0
-        rdot_c = np.dot(dir_c, vel_c) / r_c if r_c > 1e-6 else 0.0
-
-        # rope damping along the rope segments (only when extending)
-        rope_damp_b = config.delta * rdot_b * (1.0 if rdot_b < 0 else 0.0)
-        rope_damp_c = config.delta * rdot_c * (1.0 if rdot_c < 0 else 0.0)
-
-        # Bolt friction (linear in radial velocity)
-        bolt_damp_b = config.bolt_friction * rdot_b
-        bolt_damp_c = config.bolt_friction * rdot_c
-
-        # Air drag (quadratic, always opposes velocity)
-        vel_b_norm = np.linalg.norm(vel_b)
-        vel_c_norm = np.linalg.norm(vel_c)
-        air_drag_b_vec = -config.eta * vel_b_norm * vel_b if vel_b_norm > 1e-6 else np.array([0.0, 0.0])
-        air_drag_c_vec = -config.eta * vel_c_norm * vel_c if vel_c_norm > 1e-6 else np.array([0.0, 0.0])
-
-        m_b = self.belayer.mass
-        m_c = self.climber.mass
-
-        # unit direction vectors
-        ub = dir_b / r_b if r_b > 1e-6 else np.array([0.0, 0.0])
-        uc = dir_c / r_c if r_c > 1e-6 else np.array([0.0, 0.0])
-
-        # forces on belayer: tension + rope/bolt damping (radial) + air drag (velocity direction) - gravity
-        if r_b > 1e-6 and Tmag != 0.0:
-            force_b_vec = Tmag * ub
-            radial_damp_b_vec = -(rope_damp_b + bolt_damp_b) * ub
-            fx_b = force_b_vec[0] + radial_damp_b_vec[0] + air_drag_b_vec[0]
-            fy_b = force_b_vec[1] + radial_damp_b_vec[1] + air_drag_b_vec[1] - m_b * config.g
+        # Rope tension in the middle segment (positive or 0)
+        s = r_b + d_bolts + r_c - self.rope.l0
+        sdot = -(rdot_b + rdot_c)
+        if s > 0.0:
+            Tmag = self.rope.k1 * s + self.rope.k3 * s**3 + 2 * (m_b+m_c) * config.delta * max(sdot, 0.0)
         else:
-            fx_b = air_drag_b_vec[0]
-            fy_b = air_drag_b_vec[1] - m_b * config.g
-        # forces on climber: tension + rope/bolt damping (radial) + air drag (velocity direction) - gravity
-        if r_c > 1e-6 and Tmag != 0.0:
-            force_c_vec = Tmag * uc
-            radial_damp_c_vec = -(rope_damp_c + bolt_damp_c) * uc
-            fx_c = force_c_vec[0] + radial_damp_c_vec[0] + air_drag_c_vec[0]
-            fy_c = force_c_vec[1] + radial_damp_c_vec[1] + air_drag_c_vec[1] - m_c * config.g
-        else:
-            fx_c = air_drag_c_vec[0]
-            fy_c = air_drag_c_vec[1] - m_c * config.g
+            Tmag = 0.0
 
-        # accelerations
-        ax_b = fx_b / m_b
-        ay_b = fy_b / m_b
-        ax_c = fx_c / m_c
-        ay_c = fy_c / m_c
+        # Capstan friction at first and last bolt:
+        # Wrap (deflection) angles from the actual rope geometry
+        theta_b = wrap_angle(ub, u_middle)      # Belayer - middle
+        theta_c = wrap_angle(u_middle, -uc)     # Middle - climber
 
-        return [vel_b[0], vel_b[1], ax_b, ay_b, vel_c[0], vel_c[1], ax_c, ay_c]
+        # Rope slip speed through each bolt
+        # Positive means rope moving belayer - climber
+        v_slip_b = rdot_b
+        v_slip_c = -rdot_c
+        sgn_b = np.tanh(v_slip_b / config.capstan_v_eps)
+        sgn_c = np.tanh(v_slip_c / config.capstan_v_eps)
 
-    def _rk4_step(self, state, dt):
-        s = np.array(state)
-        k1 = np.array(self._dfdt(s.tolist(), 0.0))
-        k2 = np.array(self._dfdt((s + dt/2 * k1).tolist(), 0.0))
-        k3 = np.array(self._dfdt((s + dt/2 * k2).tolist(), 0.0))
-        k4 = np.array(self._dfdt((s + dt * k3).tolist(), 0.0))
-        return (s + dt/6 * (k1 + 2*k2 + 2*k3 + k4)).tolist()
+        # T_leading = T_trailing * exp(mu*theta); the side the rope moves toward is higher
+        T_b = Tmag * np.exp(-config.mu_bolt * theta_b * sgn_b)   # tension on the belayer end
+        T_c = Tmag * np.exp(+config.mu_bolt * theta_c * sgn_c)   # tension on the climber end
 
-    def _total_energy(self):
-        m_b = self.belayer.mass
-        m_c = self.climber.mass
-        energy_b = 0.5 * m_b * np.linalg.norm(self.belayer.state[2:4])**2 + (m_b * config.g * self.belayer.state[1])
-        energy_c = 0.5 * m_c * np.linalg.norm(self.climber.state[2:4])**2 + (m_c * config.g * self.climber.state[1])
-        energy_r = self.rope.elastic_energy()
-        return energy_b + energy_c + energy_r
+        # Quadratic air drag
+        vb_n = np.linalg.norm(vel_b)
+        vc_n = np.linalg.norm(vel_c)
+        air_b = -config.eta * vb_n * vel_b
+        air_c = -config.eta * vc_n * vel_c
 
+        # Total forces
+        F_b = air_b + np.array([0.0, -m_b * config.g])
+        F_c = air_c + np.array([0.0, -m_c * config.g])
+        if Tmag != 0.0:
+            if r_b > 1e-6:
+                F_b += T_b * ub
+            if r_c > 1e-6:
+                F_c += T_c * uc
+
+        a_b = F_b / m_b
+        a_c = F_c / m_c
+
+        return [vel_b[0], vel_b[1], a_b[0], a_b[1],
+                vel_c[0], vel_c[1], a_c[0], a_c[1]]
 
     def step(self):
         self.n_iter += 1
-
-        e0 = self._total_energy()
 
         # store pre-integration positions for collision backtracking
         prev_belayer_pos = list(self.belayer.state[:2])
@@ -287,40 +284,14 @@ class Simulation:
 
         # integrate
         combined = self.belayer.state + self.climber.state
-        new = self._rk4_step(combined, config.dt)  # or odeint, whichever you're using
+        solution = odeint(self._dfdt, combined, self.t, rtol=1e-6, atol=1e-6, mxstep=5000,)
+        new = solution[1].tolist()
         self.belayer.state = new[0:4]
         self.climber.state = new[4:8]
 
-        e1 = self._total_energy()
-
         # collisions
         self.climber.collision(self.wall, prev_climber_pos)
-        e2a = self._total_energy()
         self.belayer.collision(self.wall, prev_belayer_pos)
-        e2b = self._total_energy()
-
-        # ---- diagnostics ----
-        d_integrate = e1 - e0
-        d_climber_coll = e2a - e1
-        d_belayer_coll = e2b - e2a
-        d_total = e2b - e0
-
-        THRESH = 1.0  # tune based on your typical step-to-step noise floor
-        if abs(d_total) > THRESH:
-            flags = []
-            if abs(d_integrate) > THRESH:
-                flags.append(f"integration Δ={d_integrate:+.3f}")
-            if abs(d_climber_coll) > THRESH:
-                flags.append(f"climber collision Δ={d_climber_coll:+.3f}")
-            if abs(d_belayer_coll) > THRESH:
-                flags.append(f"belayer collision Δ={d_belayer_coll:+.3f}")
-            if not flags:
-                flags.append("no single stage individually large -> accumulated drift")
-            print(f"[iter {self.n_iter}] total ΔE={d_total:+.3f} | " + "; ".join(flags))
-
-        if self.n_iter % 20 == 0:
-            self.iter_label.config(text=f'{self.n_iter:d}')
-            print(f"Iteration {self.n_iter}: Total energy = {e2b:.6f}")
 
         self.update_graphics()
 
@@ -332,8 +303,8 @@ class Simulation:
         return points
 
     def update_graphics(self):
-        band_coords = [coord for point in self._rope_points() for coord in meter2pix(point)]
-        self.canvas.coords(self.band_id, band_coords)
+        rope_coords = [coord for point in self._rope_points() for coord in meter2pix(point)]
+        self.canvas.coords(self.rope_id, rope_coords)
         self.canvas.coords(self.belayer_id, circ(self.belayer.state[:2], self.belayer.rad))
         self.canvas.coords(self.climber_id, circ(self.climber.state[:2], self.climber.rad))
     
