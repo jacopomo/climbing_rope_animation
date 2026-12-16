@@ -19,6 +19,8 @@ class Simulation:
         self.tcount = 0
         self.tt0 = time.time()
         self.t = [0.0, config.dt]
+        self.max_force_climber = 0.0
+        self.max_force_belayer = 0.0
 
         self.inputs = self.climber.state + self.belayer.state + [
             self.rope.slack,
@@ -77,7 +79,7 @@ class Simulation:
         self.var_entries = []
         row = 2
         for i, label_text in enumerate(self.var_labels):
-            Label(toolbar, text=label_text).grid(row=row, column=0)
+            Label(toolbar, text=label_text).grid(row=row, column=0, sticky=W)
             entry = Entry(toolbar, bd=5, width=config.ButtWidth)
             entry.grid(row=row, column=1)
             entry.insert(0, f'{self.inputs[i]:.3f}')
@@ -86,13 +88,28 @@ class Simulation:
             row += 1
 
         self.period_label = Label(toolbar, text='     ')
-        Label(toolbar, text='Period').grid(row=row, column=0)
+        Label(toolbar, text='Period').grid(row=row, column=0, sticky=W)
         self.period_label.grid(row=row, column=1, sticky=W)
         row += 1
 
-        self.iter_label = Label(toolbar, text='     ')
-        Label(toolbar, text='Iterations').grid(row=row, column=0)
+        self.iter_label = Label(toolbar, text=f'{self.n_iter:d}')
+        Label(toolbar, text='Iterations').grid(row=row, column=0, sticky=W)
         self.iter_label.grid(row=row, column=1, sticky=W)
+        row += 1
+
+        self.max_force_climber_label = Label(toolbar, text='0.000')
+        Label(toolbar, text='Max climber force (kN)').grid(row=row, column=0, sticky=W)
+        self.max_force_climber_label.grid(row=row, column=1, sticky=W)
+        row += 1
+
+        self.max_force_belayer_label = Label(toolbar, text='0.000')
+        Label(toolbar, text='Max belayer force (kN)').grid(row=row, column=0, sticky=W)
+        self.max_force_belayer_label.grid(row=row, column=1, sticky=W)
+        row += 1
+
+        self.max_fall_label = Label(toolbar, text='0.000')
+        Label(toolbar, text='Max climber fall (m)').grid(row=row, column=0, sticky=W)
+        self.max_fall_label.grid(row=row, column=1, sticky=W)
 
     def init_canvas_items(self):
         '''
@@ -137,7 +154,7 @@ class Simulation:
             entry.delete(0, END)
             entry.insert(0, f'{self.inputs[i]:.3f}')
 
-        self._apply_inputs()
+        self.apply_inputs()
 
         self.n_iter = 0
         self.tcount = 0
@@ -159,15 +176,16 @@ class Simulation:
         self.var_entries[key].delete(0, END)
         self.var_entries[key].insert(0, f'{value:.3f}')
 
-        self._apply_inputs()
+        self.apply_inputs()
         self.update_graphics()
 
-    def _apply_inputs(self):
+    def apply_inputs(self):
         '''
         Applies the current input values to the simulation parameters.
         '''
         self.climber.state = self.inputs[:4].copy()
         self.belayer.state = self.inputs[4:8].copy()
+        self.climber.reset_max_fall()
         self.rope.slack = self.inputs[8]
         self.climber.mass = self.inputs[9]
         self.belayer.mass = self.inputs[10]
@@ -175,6 +193,54 @@ class Simulation:
         config.tau = int(self.inputs[12])
         self.t = [0.0, config.dt]
         self.rope.l0 = self.rope.calculate_distance() + self.rope.slack
+        self.reset_max_forces()
+        self.max_fall_label.config(text='0.000')
+
+    def reset_max_forces(self):
+        '''
+        Resets the maximum forces recorded for both the climber and belayer to zero 
+        and updates the corresponding labels in the UI.
+        '''
+        self.max_force_climber = 0.0
+        self.max_force_belayer = 0.0
+        self.max_force_climber_label.config(text='0.000')
+        self.max_force_belayer_label.config(text='0.000')
+
+    def record_max_forces(
+        self, collision_impulse_belayer=None, collision_impulse_climber=None
+    ):
+        '''
+        Records the maximum forces in kN experienced by the belayer and climber during the simulation step.
+        It considers both smooth forces from acceleration and step-averaged collision forces.
+        '''
+        accels = self._dfdt(
+            self.belayer.state + self.climber.state, self.t[-1]
+        )
+        force_belayer = (
+            self.belayer.mass * np.linalg.norm(accels[2:4]) / 1000.0
+        )
+        force_climber = (
+            self.climber.mass * np.linalg.norm(accels[6:8]) / 1000.0
+        )
+        dt = self.t[-1] - self.t[0]
+        if collision_impulse_belayer is not None:
+            force_belayer = max(
+                force_belayer,
+                np.linalg.norm(collision_impulse_belayer) / dt / 1000.0,
+            )
+        if collision_impulse_climber is not None:
+            force_climber = max(
+                force_climber,
+                np.linalg.norm(collision_impulse_climber) / dt / 1000.0,
+            )
+        self.max_force_belayer = max(self.max_force_belayer, force_belayer)
+        self.max_force_climber = max(self.max_force_climber, force_climber)
+        self.max_force_belayer_label.config(
+            text=f'{self.max_force_belayer:.3f}'
+        )
+        self.max_force_climber_label.config(
+            text=f'{self.max_force_climber:.3f}'
+        )
 
     def on_grab(self, event):
         '''
@@ -225,6 +291,8 @@ class Simulation:
             return
         person.state[2:] = [0.0, 0.0]
         person.grabbed = False
+        self.climber.reset_max_fall()
+        self.max_fall_label.config(text='0.000')
         self.update_graphics()
 
     def _dfdt(self, state, t):
@@ -329,9 +397,22 @@ class Simulation:
         self.climber.state = new[4:8]
 
         # Collisions
-        self.climber.collision(self.wall, prev_climber_pos)
-        self.belayer.collision(self.wall, prev_belayer_pos)
+        collision_impulse_climber = self.climber.collision(
+            self.wall, prev_climber_pos
+        )
+        collision_impulse_belayer = self.belayer.collision(
+            self.wall, prev_belayer_pos
+        )
 
+        max_fall = self.climber.update_max_fall()
+        self.max_fall_label.config(text=f'{max_fall:.3f}')
+
+        if self.n_iter % 20 == 0:
+            self.iter_label.config(text=f'{self.n_iter:d}')
+
+        self.record_max_forces(
+            collision_impulse_belayer, collision_impulse_climber
+        )
         self.update_graphics()
 
     def rope_points(self):

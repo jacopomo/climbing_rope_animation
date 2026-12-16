@@ -14,6 +14,15 @@ class Person:
             self.state = state
         if self.bolt is None:
             raise ValueError('Person has no bolt attached')
+        self.reset_max_fall()
+
+    def reset_max_fall(self):
+        self.initial_y = self.state[1]
+        self.max_fall = 0.0
+
+    def update_max_fall(self):
+        self.max_fall = max(self.max_fall, self.initial_y - self.state[1])
+        return self.max_fall
 
     def initialize_on_wall(self, wall, dist):
         '''
@@ -22,6 +31,7 @@ class Person:
         x = self.bolt.pos()[0] + (dist*wall.direction()[0]) + wall.normal_vector()[0] * (1.01 * self.rad / config.scale)
         y = self.bolt.pos()[1] + (dist*wall.direction()[1]) + wall.normal_vector()[1] * (1.01 * self.rad / config.scale)
         self.state = [x, y, 0.0, 0.0]
+        self.reset_max_fall()
 
     def initialize_on_floor(self): #Still missing bottom of the wall functionality
         '''
@@ -43,13 +53,16 @@ class Person:
 
         x, y = position
         self.state = [x, y, 0.0, 0.0]
+        self.reset_max_fall()
 
     def collision(self, wall, prev_pos):
         '''
         Checks for collision with the wall and floor, and adjusts the person's position and velocity accordingly.
         Bounces off the wall and floor with energy dissipation (80%).
         prev_pos: the person's position in the previous time step (x, y)
+        Returns the net collision impulse vector in N*s.
         '''
+        initial_vel = np.array(self.state[2:])
         pos = np.array(self.state[:2])
         vel = np.array(self.state[2:])
         d_signed = wall.distance(pos)
@@ -96,3 +109,5 @@ class Person:
                 vel_post = vel - (1 + e_floor) * vel_n * normal
                 self.state[2], self.state[3] = vel_post
             self.state[0], self.state[1] = contact_pos + normal * 1e-4
+
+        return self.mass * (np.array(self.state[2:]) - initial_vel)

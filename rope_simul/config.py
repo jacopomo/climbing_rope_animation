@@ -4,7 +4,7 @@ Global Configuration and Shared State
 import numpy as np
 
 L = 1.0                 # Slack in meters
-inclination = 15        # Inclination in degrees
+inclination = 20        # Inclination in degrees
 
 ButtWidth = 9
 cw, ch = 1000, 600
