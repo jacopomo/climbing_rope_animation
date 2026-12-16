@@ -26,12 +26,30 @@ class Person:
     def initialize_on_floor(self): #Still missing bottom of the wall functionality
         '''
         Initializes the person on the floor directly below their bolt
+        Checks if the position is clear of the wall and adjusts if necessary.
+        Raises ValueError if the wall is too steep to allow a safe position on the floor.
         '''
-        x = self.bolt.pos()[0]
-        y = self.rad / config.scale
+        radius = self.rad / config.scale
+        position = [self.bolt.pos()[0], radius]
+        wall = self.bolt.wall
+        normal = wall.normal_vector()
+        distance = wall.distance(position)
+        if distance < radius:
+            if np.isclose(normal[0], 0.0):
+                raise ValueError(
+                    'Cannot initialize the belayer on the floor outside this wall.'
+                )
+            position[0] += (radius - distance) / normal[0]
+
+        x, y = position
         self.state = [x, y, 0.0, 0.0]
 
     def collision(self, wall, prev_pos):
+        '''
+        Checks for collision with the wall and floor, and adjusts the person's position and velocity accordingly.
+        Bounces off the wall and floor with energy dissipation (80%).
+        prev_pos: the person's position in the previous time step (x, y)
+        '''
         pos = np.array(self.state[:2])
         vel = np.array(self.state[2:])
         d_signed = wall.distance(pos)
@@ -40,7 +58,7 @@ class Person:
         penetration = radius_m - d_signed
         if penetration > 0.0:
             d_prev = wall.distance(np.array(prev_pos))
-            # fraction of the step at which the surface was crossed
+            # Fraction of the step at which the surface was crossed
             denom = d_prev - d_signed
             alpha = (d_prev - radius_m) / denom if abs(denom) > 1e-9 else 1.0
             alpha = np.clip(alpha, 0.0, 1.0)
@@ -57,13 +75,13 @@ class Person:
 
         # Floor collision (horizontal floor at the bottom of canvas)
         floor_y = 0.0
-        # recompute pos/vel because wall collision may have modified state
+        # Recompute pos/vel because wall collision may have modified state
         pos = np.array(self.state[:2])
         vel = np.array(self.state[2:])
         d_floor = pos[1] - floor_y
         penetration_floor = radius_m - d_floor
         if penetration_floor > 0.0:
-            # fraction of the step at which the floor was crossed
+            # Fraction of the step at which the floor was crossed
             d_prev_floor = prev_pos[1] - floor_y
             denom = d_prev_floor - d_floor
             alpha = (d_prev_floor - radius_m) / denom if abs(denom) > 1e-9 else 1.0
@@ -74,7 +92,7 @@ class Person:
             normal = np.array([0.0, 1.0])
             vel_n = np.dot(vel, normal)
             if vel_n < 0:
-                e_floor = np.sqrt(0.01) # 99% energy dissipated on bounce
+                e_floor = np.sqrt(0.2) # 80% energy dissipated on bounce
                 vel_post = vel - (1 + e_floor) * vel_n * normal
                 self.state[2], self.state[3] = vel_post
             self.state[0], self.state[1] = contact_pos + normal * 1e-4

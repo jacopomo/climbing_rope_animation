@@ -57,14 +57,17 @@ class Wall:
         Draws the wall on the canvas
         '''
         # Diagonal of the frame in meters
-        d = config.diag/config.scale
+        d = config.diag/config.scale/5
         # Point in meters to convert to to pixels (for sure outside of the frame)
         x1, y1 = utils.meter2pix(self.point_on(-d))
         x2, y2 = utils.meter2pix(self.point_on(d))
-        
+
+        # Normal vector changed by sign to point "inside"
+        # Remember that in pixel coordinates, y increases downwards, 
+        # so we need to flip the y-component of the normal vector twice
         normal = self.normal_vector()
-        dx = -normal[0] * config.diag
-        dy = normal[1] * config.diag
+        dx = -normal[0] * config.diag/5
+        dy = normal[1] * config.diag/5
         x3, y3 = x2 + dx, y2 + dy
         x4, y4 = x1 + dx, y1 + dy
         canvas.create_polygon(x1, y1, x2, y2, x3, y3, x4, y4,

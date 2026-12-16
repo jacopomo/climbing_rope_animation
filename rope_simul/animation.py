@@ -22,10 +22,8 @@ class Simulation:
 
         self.inputs = self.climber.state + self.belayer.state + [
             self.rope.slack,
-            self.rope.k1,
-            self.rope.k3,
             self.climber.mass,
-            config.delta,
+            self.belayer.mass,
             config.dt,
             config.tau,
         ]
@@ -33,11 +31,14 @@ class Simulation:
 
         self.root = Tk()
         self.root.title('Climbing Fall Simulation')
-        self._build_ui()
-        self._init_canvas_items()
+        self.build_ui()
+        self.init_canvas_items()
         self.update_graphics()
 
-    def _build_ui(self):
+    def build_ui(self):
+        '''
+        Builds the user interface for the simulation, including the canvas for drawing and the toolbar with buttons and entry fields.
+        '''
         cw, ch = config.cw, config.ch
 
         self.canvas = Canvas(self.root, width=cw, height=ch, background='#ffffff')
@@ -66,11 +67,9 @@ class Simulation:
             'y₀ belayer (m)',
             'vx₀ belayer (m/s)',
             'vy₀ belayer (m/s)',
-            'Length (m)',
-            'k1 (N/m)',
-            'k3 (N/m³)',
-            'Mass (kg)',
-            'δ (1/s)',
+            'Slack (m)',
+            'Climber mass (kg)',
+            'Belayer mass (kg)',
             'Time step (s)',
             'τ (ms)',
         ]
@@ -95,7 +94,10 @@ class Simulation:
         Label(toolbar, text='Iterations').grid(row=row, column=0)
         self.iter_label.grid(row=row, column=1, sticky=W)
 
-    def _init_canvas_items(self):
+    def init_canvas_items(self):
+        '''
+        Initializes the canvas items for the rope, belayer, and climber.
+        '''
         bolt_rad = config.bolt_rad
         self.wall.draw(self.canvas)
 
@@ -106,12 +108,16 @@ class Simulation:
         for bolt in self.rope.bolts:
             bolt.draw(self.canvas, meter2pix, bolt_rad)
 
-        rope_coords = [coord for point in self._rope_points() for coord in meter2pix(point)]
+        rope_coords = [coord for point in self.rope_points() for coord in meter2pix(point)]
         self.rope_id = self.canvas.create_line(rope_coords, fill='green')
         self.belayer_id = self.canvas.create_oval(circ(self.belayer.state[:2], self.belayer.rad), fill=config.bColor)
         self.climber_id = self.canvas.create_oval(circ(self.climber.state[:2], self.climber.rad), fill=config.cColor)
 
     def start_stop(self):
+        '''
+        Starts or stops the simulation. When starting, disables all other buttons and entries.
+        When stopping, re-enables all other buttons and entries.
+        '''
         self.run_motion = not self.run_motion
         self.start_button.config(text='Stop' if self.run_motion else 'Start')
         # Disable all other buttons when animation is running
@@ -120,6 +126,9 @@ class Simulation:
             widget['state'] = state
 
     def restart(self):
+        '''
+        Restarts the simulation, resetting all parameters to their initial values and re-enabling all buttons and entries.
+        '''
         self.run_motion = False
 
         self.inputs = self.initial_inputs.copy()
@@ -137,6 +146,10 @@ class Simulation:
         self.update_graphics()
 
     def read_data(self, key):
+        '''
+        Reads the value from the specified entry widget and updates the corresponding input value.
+        After updating the input value, it applies the changes to the simulation and updates the graphics.
+        '''
         try:
             value = float(self.var_entries[key].get())
         except ValueError:
@@ -150,43 +163,60 @@ class Simulation:
         self.update_graphics()
 
     def _apply_inputs(self):
+        '''
+        Applies the current input values to the simulation parameters.
+        '''
         self.climber.state = self.inputs[:4].copy()
         self.belayer.state = self.inputs[4:8].copy()
         self.rope.slack = self.inputs[8]
-        self.rope.k1 = self.inputs[9]
-        self.rope.k3 = self.inputs[10]
-        self.climber.mass = self.inputs[11]
-        config.delta = self.inputs[12]
-        config.dt = self.inputs[13]
-        config.tau = int(self.inputs[14])
+        self.climber.mass = self.inputs[9]
+        self.belayer.mass = self.inputs[10]
+        config.dt = self.inputs[11]
+        config.tau = int(self.inputs[12])
         self.t = [0.0, config.dt]
         self.rope.l0 = self.rope.calculate_distance() + self.rope.slack
 
     def on_grab(self, event):
+        '''
+        Checks if the mouse click is within the radius of either the climber or belayer. 
+        If so, sets the corresponding grabbed flag to True.
+        '''
+        # Only when the simulation is paused
         if self.run_motion:
             return
         self.climber.grabbed = False
         self.belayer.grabbed = False
+        # x,y positions of climbers and belayers in pixels
         cx, cy = meter2pix(self.climber.state[:2])
         bx, by = meter2pix(self.belayer.state[:2])
+        # Check if the click is within the radius of either person
         if np.hypot(event.x - cx, event.y - cy) < self.climber.rad:
             self.climber.grabbed = True
         elif np.hypot(event.x - bx, event.y - by) < self.belayer.rad:
             self.belayer.grabbed = True
 
     def on_drag(self, event):
+        '''
+        Updates the position of the grabbed person (climber or belayer) based on mouse movement.
+        The new position is constrained within the canvas boundaries and converted from pixel to meter coordinates.
+        '''
         if self.climber.grabbed:
             person = self.climber
         elif self.belayer.grabbed:
             person = self.belayer
         else:
             return
+        # Constrain to the canvas boundaries and convert to meters
         x = (np.clip(event.x, person.rad, config.cw - person.rad) - config.Ox) / config.scale
         y = (config.ch - np.clip(event.y, person.rad, config.ch - person.rad)) / config.scale
         person.state[:2] = [x, y]
         self.update_graphics()
 
     def on_release(self, event):
+        '''
+        Releases the grabbed person (climber or belayer) when the mouse button is released.
+        Resets their velocity to zero and updates the graphics.
+        '''
         if self.climber.grabbed:
             person = self.climber
         elif self.belayer.grabbed:
@@ -198,6 +228,12 @@ class Simulation:
         self.update_graphics()
 
     def _dfdt(self, state, t):
+        '''
+        Computes the derivatives of the state vector for the ODE solver. 
+        The state vector consists of the positions and velocities of both the belayer and climber. 
+        The function calculates the forces acting on each person, including gravity, air drag, and rope tension, 
+        and returns their accelerations.
+        '''
         # State is [b_x, b_y, b_vx, b_vy, c_x, c_y, c_vx, c_vy]
         pos_b = np.array(state[0:2])
         vel_b = np.array(state[2:4])
@@ -276,26 +312,32 @@ class Simulation:
                 vel_c[0], vel_c[1], a_c[0], a_c[1]]
 
     def step(self):
+        '''
+        Performs a single simulation step: integrates the equations of motion, checks for collisions, and updates the graphics.
+        '''
         self.n_iter += 1
 
-        # store pre-integration positions for collision backtracking
+        # Store pre-integration positions for collision backtracking
         prev_belayer_pos = list(self.belayer.state[:2])
         prev_climber_pos = list(self.climber.state[:2])
 
-        # integrate
+        # Integrate with odeint
         combined = self.belayer.state + self.climber.state
         solution = odeint(self._dfdt, combined, self.t, rtol=1e-6, atol=1e-6, mxstep=5000,)
         new = solution[1].tolist()
         self.belayer.state = new[0:4]
         self.climber.state = new[4:8]
 
-        # collisions
+        # Collisions
         self.climber.collision(self.wall, prev_climber_pos)
         self.belayer.collision(self.wall, prev_belayer_pos)
 
         self.update_graphics()
 
-    def _rope_points(self):
+    def rope_points(self):
+        '''
+        Returns a list of points representing the rope's path from the belayer to the climber, including the positions of the bolts.
+        '''
         points = [self.belayer.state[:2]]
         for bolt in self.rope.bolts:
             points.append(bolt.pos().tolist())
@@ -303,12 +345,21 @@ class Simulation:
         return points
 
     def update_graphics(self):
-        rope_coords = [coord for point in self._rope_points() for coord in meter2pix(point)]
+        '''
+        Updates the positions of the rope, belayer, and climber on the canvas based on their current states.
+        '''
+        # Converts each coordinate of the rope points from meters to pixels and flattens the list for the canvas line coordinates
+        rope_coords = [coord for point in self.rope_points() for coord in meter2pix(point)]
         self.canvas.coords(self.rope_id, rope_coords)
         self.canvas.coords(self.belayer_id, circ(self.belayer.state[:2], self.belayer.rad))
         self.canvas.coords(self.climber_id, circ(self.climber.state[:2], self.climber.rad))
     
     def animate(self):
+        '''
+        Main animation loop that updates the simulation and graphics at regular intervals. 
+        It checks if the simulation is running, performs a simulation step, updates the iteration count, 
+        and schedules the next animation frame based on the configured time step.
+        '''
         start_iter = time.time()
         if self.run_motion:
             self.step()
@@ -323,6 +374,9 @@ class Simulation:
         self.root.after(max(1, config.tau - elapsed), self.animate)
 
     def run(self):
+        '''
+        Starts the animation loop and enters the Tkinter main event loop.
+        '''
         self.animate()
         self.root.mainloop()
 
