@@ -65,7 +65,7 @@ class Person:
         initial_vel = np.array(self.state[2:])
         pos = np.array(self.state[:2])
         vel = np.array(self.state[2:])
-        d_signed = wall.distance(pos)
+        d_signed = wall.distance(pos) # Positive values towards the wall normal vector
         radius_m = self.rad / config.scale
 
         penetration = radius_m - d_signed

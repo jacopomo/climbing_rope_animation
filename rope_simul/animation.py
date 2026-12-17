@@ -349,14 +349,16 @@ class Simulation:
 
         # Rope slip speed through each bolt
         # Positive means rope moving belayer - climber
-        v_slip_b = rdot_b
-        v_slip_c = -rdot_c
-        sgn_b = np.tanh(v_slip_b / config.capstan_v_eps)
+        v_slip_b = rdot_b   # Belayer moving toward bolt
+        v_slip_c = -rdot_c  # Climber moving away from bolt
+        # Both are positive if direction is belayer - bolt - climber
+        sgn_b = np.tanh(v_slip_b / config.capstan_v_eps) 
         sgn_c = np.tanh(v_slip_c / config.capstan_v_eps)
 
         # T_leading = T_trailing * exp(mu*theta); the side the rope moves toward is higher
-        T_b = Tmag * np.exp(-config.mu_bolt * theta_b * sgn_b)   # tension on the belayer end
-        T_c = Tmag * np.exp(+config.mu_bolt * theta_c * sgn_c)   # tension on the climber end
+        # In the belayer - bolt - climber case the belayer gets the - and the climber the +
+        T_b = Tmag * np.exp(-config.mu_bolt * theta_b * sgn_b)   # Tension on the belayer end
+        T_c = Tmag * np.exp(+config.mu_bolt * theta_c * sgn_c)   # Tension on the climber end
 
         # Quadratic air drag
         vb_n = np.linalg.norm(vel_b)
@@ -368,10 +370,8 @@ class Simulation:
         F_b = air_b + np.array([0.0, -m_b * config.g])
         F_c = air_c + np.array([0.0, -m_c * config.g])
         if Tmag != 0.0:
-            if r_b > 1e-6:
-                F_b += T_b * ub
-            if r_c > 1e-6:
-                F_c += T_c * uc
+            F_b += T_b * ub
+            F_c += T_c * uc
 
         a_b = F_b / m_b
         a_c = F_c / m_c
