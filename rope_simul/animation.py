@@ -391,7 +391,7 @@ class Simulation:
 
         # Integrate with odeint
         combined = self.belayer.state + self.climber.state
-        solution = odeint(self._dfdt, combined, self.t, rtol=1e-6, atol=1e-6, mxstep=5000,)
+        solution = odeint(self._dfdt, combined, self.t)
         new = solution[1].tolist()
         self.belayer.state = new[0:4]
         self.climber.state = new[4:8]
